@@ -90,4 +90,75 @@ xcode-select --install
 ### Music Playback
 ```bash
 vibe lofi                        # Fast path: Radio Browser API (1–2 words)
-vibe rainy cyberpunk jazz        # Deep path: yt-dlp search
+vibe rainy cyberpunk jazz        # Deep path: yt-dlp search + 4 fallbacks queued
+vibe "lofi & chill"              # Use quotes if query contains &, ', ?, *, or ()
+vibe "yt:lofi girl"              # Force YouTube resolver
+vibe "radio:synthwave"           # Force Radio Browser resolver
+```
+*(Note: Use quotes if your search starts with a reserved command like `stop`, `pause`, `next`, `vol`, `status`, or `ambient`.)*
+
+### Transport & Status
+```bash
+vibe pause                       # Toggle play/pause (alias: toggle)
+vibe next                        # Skip to next fallback stream (alias: skip)
+vibe vol 60                      # Set music volume 0–100 (alias: volume)
+vibe status                      # Print current playback state, title & volume
+vibe stop                        # Quit both music and ambient mpv daemons
+```
+
+### Ambient Layer
+```bash
+vibe ambient rain                # Loop ~/dev/vibe/ambient/rain.mp3
+vibe ambient-vol 30              # Set ambient volume 0–100
+vibe ambient off                 # Stop ambient layer (alias: stop)
+```
+
+---
+
+## Managing Ambient Loops
+
+`VibeBar` dynamically scans `~/dev/vibe/ambient/` for `.mp3`, `.ogg`, `.wav`, `.m4a`, and `.flac` files. Drop any new file into the folder and click **Refresh** in `VibeBar`—no recompiling required.
+
+### Slice a 2-Minute Loop Directly from YouTube
+Skips the first 30 seconds (avoids intros) and saves a ~2–3 MB `.mp3` loop:
+
+```bash
+yt-dlp -f bestaudio -x --audio-format mp3 \
+  --download-sections "*0:30-2:30" \
+  --no-playlist --quiet --no-warnings \
+  -o "$HOME/dev/vibe/ambient/<name>.%(ext)s" \
+  "ytsearch1:<sound description> no music"
+```
+
+### Generate Synthetic Noise Locally (`ffmpeg`)
+```bash
+ffmpeg -f lavfi -i "anoisesrc=color=brown:duration=30:amplitude=0.15" -c:a libopus ~/dev/vibe/ambient/brown.ogg
+```
+
+---
+
+## Maintenance & Rebuilding
+
+### YouTube Resolver Maintenance
+Radio Browser streams are self-healing, but YouTube periodically updates its frontend. If descriptive searches stop resolving, update `yt-dlp`:
+```bash
+brew upgrade yt-dlp
+```
+
+### Rebuilding After Code Edits
+Any time you edit `vibe.ts` or `VibeBar.swift`, run:
+```bash
+~/dev/vibe/install.sh
+```
+This recompiles both binaries, kills the old `VibeBar` process, and relaunches the updated app.
+
+---
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+| :--- | :--- | :--- |
+| `command not found: vibe` | `~/.local/bin` missing from `$PATH` or shell not reloaded | Add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` and run `source ~/.zshrc` (or `rehash`). \vert{} \vert{} `yt-dlp` saves `.webm` instead of `.mp3` \vert{} `ffmpeg` is missing or not in `$PATH` | Run `brew install ffmpeg`, delete the `.webm`, and re-run the `yt-dlp` command. |
+| `swiftc` error: `'main' attribute cannot be used...` | Single-file `swiftc` defaults to script mode | Always compile with `-parse-as-library` (handled automatically by `install.sh`). |
+| Player hangs or won't respond to commands | Stale Unix socket left after a hard crash | Run `pkill -f vibe-mpv.sock; rm -f /tmp/vibe-*.sock` and trigger `vibe` again. |
+| Raycast can't find `vibe` or `mpv` | Non-interactive shells omit Homebrew paths | Ensure all scripts in `raycast/` retain `export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"`. |
