@@ -1,0 +1,28 @@
+cat << 'EOF' > ~/dev/vibe/scenes.json
+{
+  "deepwork": {
+    "query": "dark ambient coding",
+    "volume": 50,
+    "ambients": {
+      "spaceship": 20,
+      "rain": 25
+    }
+  },
+  "cozy": {
+    "query": "lofi",
+    "volume": 55,
+    "ambients": {
+      "fireplace": 35,
+      "vinyl": 15
+    }
+  },
+  "cafe": {
+    "query": "rainy jazz",
+    "volume": 50,
+    "ambients": {
+      "cafe": 30,
+      "rain": 25
+    }
+  }
+}
+EOF

@@ -1,13 +1,17 @@
 // ~/dev/vibe/vibe.ts
 import { spawn } from "node:child_process";
 import { createConnection } from "node:net";
-import { existsSync, readdirSync, unlinkSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, parse } from "node:path";
 
+const BASE_DIR = join(homedir(), "dev/vibe");
+const AMBIENT_DIR = join(BASE_DIR, "ambient");
+const SCENES_FILE = join(BASE_DIR, "scenes.json");
+const FAVS_FILE = join(BASE_DIR, "favorites.json");
+
 const MUSIC_SOCKET = "/tmp/vibe-mpv.sock";
-const AMBIENT_SOCKET = "/tmp/vibe-ambient.sock";
-const AMBIENT_DIR = join(homedir(), "dev/vibe/ambient");
+const AMBIENT_PREFIX = "vibe-ambient-";
 
 const RADIO_MIRRORS = [
   "https://de1.api.radio-browser.info",
@@ -20,6 +24,19 @@ interface Track {
   url: string;
   source: "radio" | "youtube";
 }
+
+interface Scene {
+  query?: string;
+  volume?: number;
+  ambients?: Record<string, number>;
+}
+
+interface Favorite {
+  title: string;
+  url: string;
+}
+
+const ambientSocket = (name: string) => `/tmp/${AMBIENT_PREFIX}${name.toLowerCase()}.sock`;
 
 // --- 1. Parameterized MPV IPC & Daemon Management ---
 
@@ -103,6 +120,36 @@ async function ensureDaemon(socketPath = MUSIC_SOCKET, extraArgs: string[] = [])
   throw new Error(`Failed to start mpv daemon on ${socketPath}`);
 }
 
+async function getActiveAmbients(): Promise<Record<string, number>> {
+  const active: Record<string, number> = {};
+  const files = readdirSync("/tmp").filter(
+    (f) => f.startsWith(AMBIENT_PREFIX) && f.endsWith(".sock")
+  );
+
+  for (const file of files) {
+    const name = file.slice(AMBIENT_PREFIX.length, -5);
+    const sock = join("/tmp", file);
+    if (await isDaemonAlive(sock)) {
+      const vol = Math.round((await sendIpc(["get_property", "volume"], sock).catch(() => 30)) as number);
+      active[name] = vol;
+    } else {
+      try {
+        unlinkSync(sock);
+      } catch {}
+    }
+  }
+  return active;
+}
+
+async function stopAllAmbients() {
+  const active = await getActiveAmbients();
+  for (const name of Object.keys(active)) {
+    try {
+      await sendIpc(["quit"], ambientSocket(name));
+    } catch {}
+  }
+}
+
 // --- 2. Hybrid Music Resolver ---
 
 async function resolveRadioBrowser(tag: string): Promise<Track[]> {
@@ -113,7 +160,7 @@ async function resolveRadioBrowser(tag: string): Promise<Track[]> {
         cleanTag
       )}?hidebroken=true&order=clickcount&reverse=true&limit=8`;
       const res = await fetch(url, {
-        headers: { "User-Agent": "VibePlayer/1.0" },
+        headers: { "User-Agent": "VibePlayer/2.0" },
         signal: AbortSignal.timeout(3000),
       });
       if (!res.ok) continue;
@@ -181,14 +228,21 @@ async function resolveTracks(rawQuery: string): Promise<Track[]> {
   return resolveYouTube(trimmed);
 }
 
-// --- 3. Ambient Layer Controller ---
+// --- 3. Multi-Ambient Controller ---
 
-async function handleAmbient(name?: string) {
+async function handleAmbient(name?: string, action?: string, volume = 30) {
   if (!name || name === "off" || name === "stop") {
-    if (await isDaemonAlive(AMBIENT_SOCKET)) {
-      await sendIpc(["quit"], AMBIENT_SOCKET);
+    await stopAllAmbients();
+    console.log("🔇 All ambient layers off");
+    return;
+  }
+
+  const sock = ambientSocket(name);
+  if (action === "off" || action === "stop") {
+    if (await isDaemonAlive(sock)) {
+      await sendIpc(["quit"], sock);
     }
-    console.log("🔇 Ambient: Off");
+    console.log(`🔇 Ambient ${name}: Off`);
     return;
   }
 
@@ -205,27 +259,134 @@ async function handleAmbient(name?: string) {
     process.exit(1);
   }
 
-  await ensureDaemon(AMBIENT_SOCKET, ["--loop-file=inf", "--volume=30"]);
-  await sendIpc(["loadfile", join(AMBIENT_DIR, match), "replace"], AMBIENT_SOCKET);
-  await sendIpc(["set_property", "pause", false], AMBIENT_SOCKET);
-  console.log(`🌧 Ambient: ${parse(match).name}`);
+  await ensureDaemon(sock, ["--loop-file=inf", `--volume=${volume}`]);
+  await sendIpc(["loadfile", join(AMBIENT_DIR, match), "replace"], sock);
+  await sendIpc(["set_property", "volume", volume], sock);
+  await sendIpc(["set_property", "pause", false], sock);
+  console.log(`🌧 Ambient ${parse(match).name}: On (${volume}%)`);
 }
 
-async function handleAmbientVol(val?: string) {
+async function handleAmbientVol(name?: string, val?: string) {
+  if (!name || !val) {
+    console.error("Usage: vibe ambient-vol <name> <0-100>");
+    process.exit(1);
+  }
   const level = Number(val);
   if (Number.isNaN(level) || level < 0 || level > 100) {
     console.error("Ambient volume must be between 0 and 100.");
     process.exit(1);
   }
-  if (await isDaemonAlive(AMBIENT_SOCKET)) {
-    await sendIpc(["set_property", "volume", level], AMBIENT_SOCKET);
-    console.log(`🌧 Ambient Volume: ${level}%`);
+  const sock = ambientSocket(name);
+  if (await isDaemonAlive(sock)) {
+    await sendIpc(["set_property", "volume", level], sock);
+    console.log(`🌧 Ambient ${name}: ${level}%`);
   }
 }
 
-// --- 4. Music Playback & CLI ---
+// --- 4. Scenes & Favorites ---
 
-async function playQuery(query: string) {
+function loadJson<T>(path: string, fallback: T): T {
+  if (!existsSync(path)) return fallback;
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+async function handleScene(name?: string) {
+  const scenes = loadJson<Record<string, Scene>>(SCENES_FILE, {});
+  if (!name || name === "list") {
+    const keys = Object.keys(scenes);
+    console.log(keys.length ? keys.join(", ") : "No scenes defined in scenes.json");
+    return;
+  }
+
+  const scene = scenes[name];
+  if (!scene) {
+    console.error(`Scene "${name}" not found in ${SCENES_FILE}`);
+    process.exit(1);
+  }
+
+  await stopAllAmbients();
+  if (scene.query) {
+    await playQuery(scene.query, scene.volume ?? 50);
+  }
+  if (scene.ambients) {
+    for (const [track, vol] of Object.entries(scene.ambients)) {
+      await handleAmbient(track, "on", vol);
+    }
+  }
+  console.log(`🎬 Scene loaded: ${name}`);
+}
+
+async function handleFav(sub?: string, target?: string) {
+  const favs = loadJson<Favorite[]>(FAVS_FILE, []);
+
+  if (sub === "list") {
+    if (favs.length === 0) {
+      console.log("No favorites saved yet.");
+      return;
+    }
+    favs.forEach((f, i) => console.log(`${i + 1}. ${f.title}`));
+    return;
+  }
+
+  if (sub === "play" && target) {
+    const idx = Number(target) - 1;
+    const match =
+      !Number.isNaN(idx) && favs[idx]
+        ? favs[idx]
+        : favs.find((f) => f.url === target || f.title.toLowerCase().includes(target.toLowerCase()));
+
+    if (!match) {
+      console.error(`Favorite "${target}" not found.`);
+      process.exit(1);
+    }
+    await playDirectUrl(match.url, match.title);
+    return;
+  }
+
+  // Default: Save current playing stream
+  if (!(await isDaemonAlive(MUSIC_SOCKET))) {
+    console.error("Nothing playing to favorite.");
+    process.exit(1);
+  }
+
+  const title = ((await sendIpc(["get_property", "media-title"], MUSIC_SOCKET).catch(() => "Untitled")) as string).trim();
+  const url = (await sendIpc(["get_property", "path"], MUSIC_SOCKET).catch(() => "")) as string;
+
+  if (!url) {
+    console.error("Could not read current stream URL.");
+    process.exit(1);
+  }
+
+  if (favs.some((f) => f.url === url)) {
+    console.log(`★ Already in favorites: ${title}`);
+    return;
+  }
+
+  favs.unshift({ title, url });
+  writeFileSync(FAVS_FILE, JSON.stringify(favs, null, 2));
+  console.log(`★ Saved favorite: ${title}`);
+}
+
+// --- 5. Music Playback & Status ---
+
+async function playDirectUrl(url: string, title?: string, volume = 50) {
+  await ensureDaemon(MUSIC_SOCKET, [
+    `--volume=${volume}`,
+    "--cache=yes",
+    "--demuxer-max-bytes=32MiB",
+    "--ytdl-format=bestaudio/best",
+  ]);
+  await sendIpc(["loadfile", url, "replace"], MUSIC_SOCKET);
+  await sendIpc(["set_property", "volume", volume], MUSIC_SOCKET);
+  await sendIpc(["set_property", "pause", false], MUSIC_SOCKET);
+  console.log(`★ Playing: ${title || url}`);
+}
+
+async function playQuery(query: string, volume = 50) {
   const tracks = await resolveTracks(query);
   if (tracks.length === 0) {
     console.error(`No working streams found for "${query}".`);
@@ -233,7 +394,7 @@ async function playQuery(query: string) {
   }
 
   await ensureDaemon(MUSIC_SOCKET, [
-    "--volume=50",
+    `--volume=${volume}`,
     "--cache=yes",
     "--demuxer-max-bytes=32MiB",
     "--ytdl-format=bestaudio/best",
@@ -242,36 +403,54 @@ async function playQuery(query: string) {
   for (let i = 1; i < tracks.length; i++) {
     await sendIpc(["loadfile", tracks[i].url, "append"], MUSIC_SOCKET);
   }
+  await sendIpc(["set_property", "volume", volume], MUSIC_SOCKET);
   await sendIpc(["set_property", "pause", false], MUSIC_SOCKET);
 
   const badge = tracks[0].source === "radio" ? "📻 Radio" : "🎧 Stream";
   console.log(`${badge}: ${tracks[0].title} (+${tracks.length - 1} fallbacks queued)`);
 }
 
-async function printStatus() {
-  if (!(await isDaemonAlive(MUSIC_SOCKET))) {
-    console.log("⏹ Stopped");
+async function printStatus(asJson = false) {
+  const ambients = await getActiveAmbients();
+  const alive = await isDaemonAlive(MUSIC_SOCKET);
+
+  let playing = false;
+  let paused = false;
+  let title = "Stopped";
+  let url = "";
+  let volume = 50;
+
+  if (alive) {
+    try {
+      const idle = await sendIpc(["get_property", "idle-active"], MUSIC_SOCKET);
+      if (!idle) {
+        paused = Boolean(await sendIpc(["get_property", "pause"], MUSIC_SOCKET));
+        playing = !paused;
+        title = ((await sendIpc(["get_property", "media-title"], MUSIC_SOCKET).catch(() => "Unknown")) as string).trim();
+        url = (await sendIpc(["get_property", "path"], MUSIC_SOCKET).catch(() => "")) as string;
+        volume = Math.round((await sendIpc(["get_property", "volume"], MUSIC_SOCKET).catch(() => 50)) as number);
+      }
+    } catch {}
+  }
+
+  if (asJson) {
+    console.log(JSON.stringify({ playing, paused, title, url, volume, ambients }));
     return;
   }
-  try {
-    const idle = await sendIpc(["get_property", "idle-active"], MUSIC_SOCKET);
-    if (idle) {
-      console.log("⏹ Idle");
-      return;
-    }
-    const paused = await sendIpc(["get_property", "pause"], MUSIC_SOCKET);
-    const title = (await sendIpc(["get_property", "media-title"], MUSIC_SOCKET).catch(() => "Unknown")) as string;
-    const vol = Math.round((await sendIpc(["get_property", "volume"], MUSIC_SOCKET).catch(() => 50)) as number);
-    console.log(`${paused ? "⏸" : "▶"} ${title} (${vol}%)`);
-  } catch {
+
+  if (!alive || title === "Stopped") {
     console.log("⏹ Stopped");
+  } else {
+    console.log(`${paused ? "⏸" : "▶"} ${title} (${volume}%)`);
   }
 }
 
 async function main() {
   const [cmd, ...rest] = Bun.argv.slice(2);
   if (!cmd) {
-    console.log("Usage: vibe <query> | pause | next | vol <0-100> | ambient <name|off> | ambient-vol <0-100> | status | stop");
+    console.log(
+      "Usage: vibe <query> | pause | next | vol <0-100> | ambient <name> [on|off] | ambient-vol <name> <0-100> | scene <name> | fav [list|play <n>] | status [--json] | stop"
+    );
     process.exit(0);
   }
 
@@ -312,17 +491,23 @@ async function main() {
       break;
     }
     case "ambient":
-      await handleAmbient(rest[0]);
+      await handleAmbient(rest[0], rest[1]);
       break;
     case "ambient-vol":
-      await handleAmbientVol(rest[0]);
+      await handleAmbientVol(rest[0], rest[1]);
+      break;
+    case "scene":
+      await handleScene(rest[0]);
+      break;
+    case "fav":
+      await handleFav(rest[0], rest.slice(1).join(" "));
       break;
     case "status":
-      await printStatus();
+      await printStatus(rest.includes("--json"));
       break;
     case "stop":
       if (await isDaemonAlive(MUSIC_SOCKET)) await sendIpc(["quit"], MUSIC_SOCKET);
-      if (await isDaemonAlive(AMBIENT_SOCKET)) await sendIpc(["quit"], AMBIENT_SOCKET);
+      await stopAllAmbients();
       console.log("⏹ Stopped");
       break;
     default:

@@ -1,13 +1,28 @@
 import SwiftUI
 
+struct VibeState: Codable {
+    let playing: Bool
+    let paused: Bool
+    let title: String
+    let url: String
+    let volume: Double
+    let ambients: [String: Double]
+}
+
+struct FavoriteTrack: Codable, Identifiable {
+    var id: String { url }
+    let title: String
+    let url: String
+}
+
 @main
 struct VibeBarApp: App {
     @StateObject private var controller = VibeController()
 
     var body: some Scene {
         MenuBarExtra("Vibe", systemImage: controller.isPlaying ? "headphones.circle.fill" : "headphones") {
-            VStack(alignment: .leading, spacing: 12) {
-                // Status Header
+            VStack(alignment: .leading, spacing: 11) {
+                // Live Status Header
                 Text(controller.statusText)
                     .font(.system(.subheadline, design: .rounded).weight(.semibold))
                     .lineLimit(2)
@@ -23,30 +38,30 @@ struct VibeBarApp: App {
                         .disabled(controller.query.trimmingCharacters(in: .whitespaces).isEmpty || controller.isLoading)
                 }
 
-                // Transport Controls
-                HStack(spacing: 8) {
-                    Button(action: { controller.runAsync(["pause"]) }) {
+                // Transport Controls + Favorite Star
+                HStack(spacing: 6) {
+                    Button(action: { controller.runAndSync(["pause"]) }) {
                         Label("Play/Pause", systemImage: "playpause.fill")
                             .frame(maxWidth: .infinity)
                     }
-                    Button(action: { controller.runAsync(["next"]) }) {
-                        Label("Next", systemImage: "forward.fill")
-                            .frame(maxWidth: .infinity)
+                    Button(action: { controller.runAndSync(["next"]) }) {
+                        Image(systemName: "forward.fill")
                     }
-                    Button(action: {
-                        controller.activeAmbient = "off"
-                        controller.runAsync(["stop"])
-                    }) {
+                    Button(action: { controller.saveFavorite() }) {
+                        Image(systemName: "star.fill")
+                    }
+                    .help("Save current stream to Favorites")
+                    Button(action: { controller.runAndSync(["stop"]) }) {
                         Image(systemName: "stop.fill")
                     }
                 }
 
-                // Music Volume
+                // Music Volume Slider (Live Synced)
                 HStack(spacing: 8) {
                     Image(systemName: "speaker.wave.2.fill").foregroundColor(.secondary).frame(width: 16)
                     Slider(value: $controller.volume, in: 0...100, step: 5) { editing in
                         if !editing {
-                            controller.runAsync(["vol", "\(Int(controller.volume))"], updateStatus: false)
+                            controller.runSilent(["vol", "\(Int(controller.volume))"])
                         }
                     }
                     Text("\(Int(controller.volume))%")
@@ -54,53 +69,98 @@ struct VibeBarApp: App {
                         .frame(width: 34, alignment: .trailing)
                 }
 
+                // 1-Click Scenes
+                if !controller.sceneNames.isEmpty {
+                    Divider()
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Scenes")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(.secondary)
+                        HStack(spacing: 6) {
+                            ForEach(controller.sceneNames, id: \.self) { scene in
+                                Button(scene.capitalized) {
+                                    controller.statusText = "🎬 Loading \(scene)..."
+                                    controller.runAndSync(["scene", scene])
+                                }
+                                .controlSize(.small)
+                                .frame(maxWidth: .infinity)
+                            }
+                        }
+                    }
+                }
+
+                // Saved Favorites Menu
+                if !controller.favorites.isEmpty {
+                    Menu("★ Favorites (\(controller.favorites.count))") {
+                        ForEach(controller.favorites) { fav in
+                            Button(fav.title) {
+                                controller.statusText = "★ Loading \(fav.title)..."
+                                controller.runAndSync(["fav", "play", fav.url])
+                            }
+                        }
+                    }
+                    .controlSize(.small)
+                }
+
                 Divider()
 
-                // Ambient Layer Section
-                VStack(alignment: .leading, spacing: 8) {
+                // Multi-Ambient Layer Mixer
+                VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("Ambient Layer")
+                        Text("Ambient Mixer")
                             .font(.caption.weight(.semibold))
                             .foregroundColor(.secondary)
                         Spacer()
-                        Picker("", selection: $controller.activeAmbient) {
-                            Text("Off").tag("off")
-                            ForEach(controller.ambientTracks, id: \.self) { track in
-                                Text(track.capitalized).tag(track)
+                        if !controller.activeAmbients.isEmpty {
+                            Button("All Off") {
+                                controller.runAndSync(["ambient", "off"])
                             }
-                        }
-                        .labelsHidden()
-                        .frame(width: 120)
-                        .onChange(of: controller.activeAmbient) { _, newValue in
-                            controller.runAsync(["ambient", newValue], updateStatus: false)
+                            .buttonStyle(.borderless)
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
                         }
                     }
 
-                    if controller.activeAmbient != "off" {
-                        HStack(spacing: 8) {
-                            Image(systemName: "cloud.rain.fill").foregroundColor(.secondary).frame(width: 16)
-                            Slider(value: $controller.ambientVolume, in: 0...100, step: 5) { editing in
-                                if !editing {
-                                    controller.runAsync(["ambient-vol", "\(Int(controller.ambientVolume))"], updateStatus: false)
+                    ScrollView {
+                        VStack(spacing: 6) {
+                            ForEach(controller.ambientTracks, id: \.self) { track in
+                                VStack(spacing: 4) {
+                                    Toggle(track.capitalized, isOn: controller.toggleBinding(for: track))
+                                        .toggleStyle(.switch)
+                                        .controlSize(.mini)
+                                        .font(.caption)
+
+                                    if controller.activeAmbients[track] != nil {
+                                        HStack(spacing: 6) {
+                                            Slider(value: controller.volumeBinding(for: track), in: 0...100, step: 5) { editing in
+                                                if !editing {
+                                                    let vol = Int(controller.activeAmbients[track] ?? 30)
+                                                    controller.runSilent(["ambient-vol", track, "\(vol)"])
+                                                }
+                                            }
+                                            .controlSize(.mini)
+                                            Text("\(Int(controller.activeAmbients[track] ?? 30))%")
+                                                .font(.caption2.monospacedDigit())
+                                                .foregroundColor(.secondary)
+                                                .frame(width: 30, alignment: .trailing)
+                                        }
+                                        .padding(.leading, 4)
+                                    }
                                 }
                             }
-                            Text("\(Int(controller.ambientVolume))%")
-                                .font(.caption.monospacedDigit())
-                                .frame(width: 34, alignment: .trailing)
                         }
+                        .padding(.trailing, 4)
                     }
+                    .frame(maxHeight: 170)
                 }
 
                 Divider()
 
                 // Footer
                 HStack {
-                    Button("Refresh") {
-                        controller.loadAmbientTracks()
-                        controller.refreshStatus()
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.caption)
+                    Button("Refresh") { controller.syncAll() }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
                     Spacer()
                     Button("Quit VibeBar") { NSApplication.shared.terminate(nil) }
                         .buttonStyle(.borderless)
@@ -109,11 +169,8 @@ struct VibeBarApp: App {
                 }
             }
             .padding(14)
-            .frame(width: 300)
-            .onAppear {
-                controller.loadAmbientTracks()
-                controller.refreshStatus()
-            }
+            .frame(width: 310)
+            .onAppear { controller.syncAll() }
         }
         .menuBarExtraStyle(.window)
     }
@@ -127,26 +184,67 @@ final class VibeController: ObservableObject {
     @Published var isLoading = false
 
     @Published var ambientTracks: [String] = []
-    @Published var activeAmbient = "off"
-    @Published var ambientVolume: Double = 30
+    @Published var activeAmbients: [String: Double] = [:]
+    @Published var sceneNames: [String] = []
+    @Published var favorites: [FavoriteTrack] = []
 
+    private let baseDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("dev/vibe")
     private let vibePath: String = {
-        let localBin = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".local/bin/vibe").path
+        let localBin = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/vibe").path
         return FileManager.default.fileExists(atPath: localBin) ? localBin : "/opt/homebrew/bin/vibe"
     }()
 
-    func loadAmbientTracks() {
-        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("dev/vibe/ambient")
+    func toggleBinding(for track: String) -> Binding<Bool> {
+        Binding(
+            get: { self.activeAmbients[track] != nil },
+            set: { isOn in
+                if isOn {
+                    self.activeAmbients[track] = 30
+                    self.runSilent(["ambient", track, "on"])
+                } else {
+                    self.activeAmbients.removeValue(forKey: track)
+                    self.runSilent(["ambient", track, "off"])
+                }
+            }
+        )
+    }
+
+    func volumeBinding(for track: String) -> Binding<Double> {
+        Binding(
+            get: { self.activeAmbients[track] ?? 30 },
+            set: { self.activeAmbients[track] = $0 }
+        )
+    }
+
+    func syncAll() {
+        loadLocalFiles()
+        refreshStatus()
+    }
+
+    func loadLocalFiles() {
+        // Ambient tracks
+        let ambDir = baseDir.appendingPathComponent("ambient")
         let validExts = Set(["ogg", "mp3", "wav", "m4a", "flac"])
-        guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
-            ambientTracks = []
-            return
+        if let files = try? FileManager.default.contentsOfDirectory(at: ambDir, includingPropertiesForKeys: nil) {
+            ambientTracks = files
+                .filter { validExts.contains($0.pathExtension.lowercased()) }
+                .map { $0.deletingPathExtension().lastPathComponent }
+                .sorted()
         }
-        ambientTracks = files
-            .filter { validExts.contains($0.pathExtension.lowercased()) }
-            .map { $0.deletingPathExtension().lastPathComponent }
-            .sorted()
+
+        // Scenes
+        let scenesUrl = baseDir.appendingPathComponent("scenes.json")
+        if let data = try? Data(contentsOf: scenesUrl),
+           let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            sceneNames = dict.keys.sorted()
+        }
+
+        // Favorites
+        let favsUrl = baseDir.appendingPathComponent("favorites.json")
+        if let data = try? Data(contentsOf: favsUrl),
+           let decoded = try? JSONDecoder().decode([FavoriteTrack].self, from: data) {
+            favorites = decoded
+        }
     }
 
     func playQuery() {
@@ -154,24 +252,51 @@ final class VibeController: ObservableObject {
         guard !q.isEmpty else { return }
         isLoading = true
         statusText = "🔍 Finding \"\(q)\"..."
-        runAsync([q])
+        runAndSync([q])
         query = ""
     }
 
-    func refreshStatus() {
-        runAsync(["status"])
+    func saveFavorite() {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let out = self.execVibe(["fav"])
+            DispatchQueue.main.async {
+                if !out.isEmpty { self.statusText = out }
+                self.loadLocalFiles()
+            }
+        }
     }
 
-    func runAsync(_ args: [String], updateStatus: Bool = true) {
+    func refreshStatus() {
         DispatchQueue.global(qos: .userInitiated).async {
-            let output = self.execVibe(args)
+            let out = self.execVibe(["status", "--json"])
+            guard let data = out.data(using: .utf8),
+                  let state = try? JSONDecoder().decode(VibeState.self, from: data) else {
+                return
+            }
             DispatchQueue.main.async {
                 self.isLoading = false
-                if updateStatus && !output.isEmpty {
-                    self.statusText = output
-                    self.isPlaying = output.hasPrefix("▶") || output.hasPrefix("📻") || output.hasPrefix("🎧")
+                self.isPlaying = state.playing
+                self.volume = state.volume
+                self.activeAmbients = state.ambients
+                if state.title == "Stopped" {
+                    self.statusText = "⏹ Stopped"
+                } else {
+                    self.statusText = "\(state.paused ? "⏸" : "▶") \(state.title)"
                 }
             }
+        }
+    }
+
+    func runAndSync(_ args: [String]) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = self.execVibe(args)
+            self.refreshStatus()
+        }
+    }
+
+    func runSilent(_ args: [String]) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = self.execVibe(args)
         }
     }
 
@@ -194,7 +319,7 @@ final class VibeController: ObservableObject {
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         } catch {
-            return "Error: \(error.localizedDescription)"
+            return ""
         }
     }
 }
