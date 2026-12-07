@@ -104,7 +104,7 @@ struct VibeBarApp: App {
 
                 Divider()
 
-                // Multi-Ambient Layer Mixer
+                // Multi-Ambient Layer Mixer (Side-by-Side)
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text("Ambient Mixer")
@@ -124,34 +124,40 @@ struct VibeBarApp: App {
                     ScrollView {
                         VStack(spacing: 6) {
                             ForEach(controller.ambientTracks, id: \.self) { track in
-                                VStack(spacing: 4) {
-                                    Toggle(track.capitalized, isOn: controller.toggleBinding(for: track))
+                                HStack(spacing: 8) {
+                                    Toggle("", isOn: controller.toggleBinding(for: track))
+                                        .labelsHidden()
                                         .toggleStyle(.switch)
                                         .controlSize(.mini)
+
+                                    Text(track.capitalized)
                                         .font(.caption)
+                                        .lineLimit(1)
+                                        .frame(width: 72, alignment: .leading)
 
                                     if controller.activeAmbients[track] != nil {
-                                        HStack(spacing: 6) {
-                                            Slider(value: controller.volumeBinding(for: track), in: 0...100, step: 5) { editing in
-                                                if !editing {
-                                                    let vol = Int(controller.activeAmbients[track] ?? 30)
-                                                    controller.runSilent(["ambient-vol", track, "\(vol)"])
-                                                }
+                                        Slider(value: controller.volumeBinding(for: track), in: 0...100, step: 5) { editing in
+                                            if !editing {
+                                                let vol = Int(controller.activeAmbients[track] ?? 30)
+                                                controller.runSilent(["ambient-vol", track, "\(vol)"])
                                             }
-                                            .controlSize(.mini)
-                                            Text("\(Int(controller.activeAmbients[track] ?? 30))%")
-                                                .font(.caption2.monospacedDigit())
-                                                .foregroundColor(.secondary)
-                                                .frame(width: 30, alignment: .trailing)
                                         }
-                                        .padding(.leading, 4)
+                                        .controlSize(.mini)
+
+                                        Text("\(Int(controller.activeAmbients[track] ?? 30))%")
+                                            .font(.caption2.monospacedDigit())
+                                            .foregroundColor(.secondary)
+                                            .frame(width: 30, alignment: .trailing)
+                                    } else {
+                                        Spacer()
                                     }
                                 }
+                                .frame(height: 22)
                             }
                         }
                         .padding(.trailing, 4)
                     }
-                    .frame(maxHeight: 170)
+                    .frame(height: 160)
                 }
 
                 Divider()
@@ -169,7 +175,7 @@ struct VibeBarApp: App {
                 }
             }
             .padding(14)
-            .frame(width: 310)
+            .frame(width: 340)
             .onAppear { controller.syncAll() }
         }
         .menuBarExtraStyle(.window)
@@ -222,7 +228,6 @@ final class VibeController: ObservableObject {
     }
 
     func loadLocalFiles() {
-        // Ambient tracks
         let ambDir = baseDir.appendingPathComponent("ambient")
         let validExts = Set(["ogg", "mp3", "wav", "m4a", "flac"])
         if let files = try? FileManager.default.contentsOfDirectory(at: ambDir, includingPropertiesForKeys: nil) {
@@ -232,14 +237,12 @@ final class VibeController: ObservableObject {
                 .sorted()
         }
 
-        // Scenes
         let scenesUrl = baseDir.appendingPathComponent("scenes.json")
         if let data = try? Data(contentsOf: scenesUrl),
            let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             sceneNames = dict.keys.sorted()
         }
 
-        // Favorites
         let favsUrl = baseDir.appendingPathComponent("favorites.json")
         if let data = try? Data(contentsOf: favsUrl),
            let decoded = try? JSONDecoder().decode([FavoriteTrack].self, from: data) {

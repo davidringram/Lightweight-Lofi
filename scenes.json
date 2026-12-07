@@ -1,4 +1,3 @@
-cat << 'EOF' > ~/dev/vibe/scenes.json
 {
   "deepwork": {
     "query": "dark ambient coding",
@@ -24,5 +23,23 @@ cat << 'EOF' > ~/dev/vibe/scenes.json
       "rain": 25
     }
   }
+  "chrono": {
+    "query": "chrono trigger lofi",
+    "volume": 50,
+    "ambients": {
+      "rain": 25
+    }
+  }
+  "nature": {
+    "query": "ature ambience",
+    "volume": 50,
+    "ambients": {
+      "rain": 40,
+      "brook": 50,
+      "forest": 40,
+      "fireplace": 70,
+      "crickets": 70,
+      "thunder": 40
+    }
+  }
 }
-EOF
