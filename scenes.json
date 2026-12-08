@@ -1,7 +1,7 @@
 {
   "deepwork": {
     "query": "dark ambient coding",
-    "volume": 50,
+    "volume": 80,
     "ambients": {
       "spaceship": 20,
       "rain": 25
@@ -9,30 +9,30 @@
   },
   "cozy": {
     "query": "lofi",
-    "volume": 55,
+    "volume": 80,
     "ambients": {
       "fireplace": 35,
-      "vinyl": 15
+      "vinyl": 20
     }
   },
   "cafe": {
     "query": "rainy jazz",
-    "volume": 50,
+    "volume": 80,
     "ambients": {
-      "cafe": 30,
-      "rain": 25
+      "cafe": 50,
+      "rain": 35
     }
-  }
+  },
   "chrono": {
     "query": "chrono trigger lofi",
-    "volume": 50,
+    "volume": 80,
     "ambients": {
-      "rain": 25
+      "rain": 30
     }
-  }
+  },
   "nature": {
-    "query": "ature ambience",
-    "volume": 50,
+    "query": "nature ambience",
+    "volume": 80,
     "ambients": {
       "rain": 40,
       "brook": 50,
