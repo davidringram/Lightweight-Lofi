@@ -4,42 +4,68 @@
     "volume": 80,
     "ambients": {
       "spaceship": 20,
-      "rain": 25
+      "rain-light": 40
     }
   },
-  "cozy": {
-    "query": "lofi",
+  "osaka": {
+    "query": "raining in osaka",
     "volume": 80,
     "ambients": {
-      "fireplace": 35,
-      "vinyl": 20
+      "fire": 40,
+      "vinyl": 50
     }
   },
-  "cafe": {
-    "query": "rainy jazz",
+  "dungeon": {
+    "query": "dungeon synth",
     "volume": 80,
     "ambients": {
-      "cafe": 50,
-      "rain": 35
+      "rain-light": 30
     }
   },
   "chrono": {
     "query": "chrono trigger lofi",
     "volume": 80,
     "ambients": {
-      "rain": 30
+      "rain-light": 30
     }
   },
-  "nature": {
-    "query": "nature ambience",
+  "lotr": {
+    "query": "lord of the rings lofi lofi",
     "volume": 80,
     "ambients": {
-      "rain": 40,
-      "brook": 50,
-      "forest": 40,
-      "fireplace": 70,
-      "crickets": 70,
-      "thunder": 40
+      "brook": 30,
+      "forest": 40
+    }
+  },
+  "retro game": {
+    "query": "retro gaming lofi",
+    "volume": 80,
+    "ambients": {
+      "vinyl": 50
+    }
+  },
+  "spooky": {
+    "query": "halloween lofi",
+    "volume": 80,
+    "ambients": {
+      "spooky": 50,
+      "rain-heavy": 50
+    }
+  },
+  "retrowave": {
+    "query": "synthwave, dreamwave, retrowave",
+    "volume": 80,
+    "ambients": {
+      "vinyl": 50
+    }
+  },
+  "old-time": {
+    "query": "Appalachian Music for Focus",
+    "volume": 80,
+    "ambients": {
+      "vinyl": 50,
+      "rain-light": 60,
+      "crickets": 50
     }
   }
 }

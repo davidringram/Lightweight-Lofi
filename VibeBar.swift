@@ -69,21 +69,27 @@ struct VibeBarApp: App {
                         .frame(width: 34, alignment: .trailing)
                 }
 
-                // 1-Click Scenes
+                // 1-Click Scenes (3-Column Grid)
                 if !controller.sceneNames.isEmpty {
                     Divider()
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Scenes")
                             .font(.caption.weight(.semibold))
                             .foregroundColor(.secondary)
-                        HStack(spacing: 6) {
+                        LazyVGrid(
+                            columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3),
+                            spacing: 6
+                        ) {
                             ForEach(controller.sceneNames, id: \.self) { scene in
-                                Button(scene.capitalized) {
+                                Button(action: {
                                     controller.statusText = "🎬 Loading \(scene)..."
                                     controller.runAndSync(["scene", scene])
+                                }) {
+                                    Text(scene.capitalized)
+                                        .lineLimit(1)
+                                        .frame(maxWidth: .infinity)
                                 }
                                 .controlSize(.small)
-                                .frame(maxWidth: .infinity)
                             }
                         }
                     }
@@ -104,15 +110,25 @@ struct VibeBarApp: App {
 
                 Divider()
 
-                // Multi-Ambient Layer Mixer (Side-by-Side)
+                // Active Mix (Faders Only for Active Tracks)
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("Ambient Mixer")
+                        Text(controller.activeAmbients.isEmpty ? "Ambient Soundboard" : "Active Mix")
                             .font(.caption.weight(.semibold))
                             .foregroundColor(.secondary)
                         Spacer()
                         if !controller.activeAmbients.isEmpty {
+                            Button("Save Scene") {
+                                controller.showSaveScene.toggle()
+                            }
+                            .buttonStyle(.borderless)
+                            .font(.caption2)
+                            .foregroundColor(.accentColor)
+
+                            Text("·").font(.caption2).foregroundColor(.secondary)
+
                             Button("All Off") {
+                                controller.showSaveScene = false
                                 controller.runAndSync(["ambient", "off"])
                             }
                             .buttonStyle(.borderless)
@@ -121,43 +137,79 @@ struct VibeBarApp: App {
                         }
                     }
 
-                    ScrollView {
-                        VStack(spacing: 6) {
-                            ForEach(controller.ambientTracks, id: \.self) { track in
-                                HStack(spacing: 8) {
-                                    Toggle("", isOn: controller.toggleBinding(for: track))
-                                        .labelsHidden()
-                                        .toggleStyle(.switch)
-                                        .controlSize(.mini)
+                    // Inline Save Scene Input
+                    if controller.showSaveScene {
+                        HStack(spacing: 6) {
+                            TextField("Scene name...", text: $controller.newSceneName)
+                                .textFieldStyle(.roundedBorder)
+                                .controlSize(.small)
+                                .onSubmit { controller.saveCurrentScene() }
 
+                            Button("Save") { controller.saveCurrentScene() }
+                                .controlSize(.small)
+                                .disabled(controller.newSceneName.trimmingCharacters(in: .whitespaces).isEmpty)
+                        }
+                        .padding(.bottom, 2)
+                    }
+
+                    // Active Track Faders
+                    if !controller.activeAmbients.isEmpty {
+                        VStack(spacing: 5) {
+                            ForEach(controller.activeAmbients.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }, id: \.self) { track in
+                                HStack(spacing: 6) {
                                     Text(track.capitalized)
                                         .font(.caption)
                                         .lineLimit(1)
-                                        .frame(width: 72, alignment: .leading)
+                                        .frame(width: 68, alignment: .leading)
 
-                                    if controller.activeAmbients[track] != nil {
-                                        Slider(value: controller.volumeBinding(for: track), in: 0...100, step: 5) { editing in
-                                            if !editing {
-                                                let vol = Int(controller.activeAmbients[track] ?? 30)
-                                                controller.runSilent(["ambient-vol", track, "\(vol)"])
-                                            }
+                                    Slider(value: controller.volumeBinding(for: track), in: 0...100, step: 5) { editing in
+                                        if !editing {
+                                            let vol = Int(controller.activeAmbients[track] ?? 30)
+                                            controller.runSilent(["ambient-vol", track, "\(vol)"])
                                         }
-                                        .controlSize(.mini)
-
-                                        Text("\(Int(controller.activeAmbients[track] ?? 30))%")
-                                            .font(.caption2.monospacedDigit())
-                                            .foregroundColor(.secondary)
-                                            .frame(width: 30, alignment: .trailing)
-                                    } else {
-                                        Spacer()
                                     }
+                                    .controlSize(.mini)
+
+                                    Text("\(Int(controller.activeAmbients[track] ?? 30))%")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundColor(.secondary)
+                                        .frame(width: 30, alignment: .trailing)
+
+                                    Button(action: { controller.toggleTrack(track) }) {
+                                        Image(systemName: "xmark.circle.fill")
+                                            .foregroundColor(.secondary)
+                                            .font(.caption)
+                                    }
+                                    .buttonStyle(.plain)
                                 }
-                                .frame(height: 22)
                             }
                         }
-                        .padding(.trailing, 4)
+                        .padding(8)
+                        .background(Color.secondary.opacity(0.08))
+                        .cornerRadius(8)
                     }
-                    .frame(height: 160)
+
+                    // 4-Column Zero-Scroll Soundboard Grid
+                    LazyVGrid(
+                        columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 4),
+                        spacing: 5
+                    ) {
+                        ForEach(controller.ambientTracks, id: \.self) { track in
+                            let isActive = controller.activeAmbients[track] != nil
+                            Button(action: { controller.toggleTrack(track) }) {
+                                Text(track.capitalized)
+                                    .font(.caption2.weight(isActive ? .semibold : .regular))
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 5)
+                                    .padding(.horizontal, 4)
+                                    .background(isActive ? Color.accentColor : Color.secondary.opacity(0.14))
+                                    .foregroundColor(isActive ? .white : .primary)
+                                    .cornerRadius(6)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
                 }
 
                 Divider()
@@ -175,7 +227,7 @@ struct VibeBarApp: App {
                 }
             }
             .padding(14)
-            .frame(width: 340)
+            .frame(width: 350)
             .onAppear { controller.syncAll() }
         }
         .menuBarExtraStyle(.window)
@@ -194,25 +246,25 @@ final class VibeController: ObservableObject {
     @Published var sceneNames: [String] = []
     @Published var favorites: [FavoriteTrack] = []
 
+    @Published var showSaveScene = false
+    @Published var newSceneName = ""
+    private var lastQuery = ""
+    private var currentTitle = ""
+
     private let baseDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("dev/vibe")
     private let vibePath: String = {
         let localBin = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/vibe").path
         return FileManager.default.fileExists(atPath: localBin) ? localBin : "/opt/homebrew/bin/vibe"
     }()
 
-    func toggleBinding(for track: String) -> Binding<Bool> {
-        Binding(
-            get: { self.activeAmbients[track] != nil },
-            set: { isOn in
-                if isOn {
-                    self.activeAmbients[track] = 30
-                    self.runSilent(["ambient", track, "on"])
-                } else {
-                    self.activeAmbients.removeValue(forKey: track)
-                    self.runSilent(["ambient", track, "off"])
-                }
-            }
-        )
+    func toggleTrack(_ track: String) {
+        if activeAmbients[track] != nil {
+            activeAmbients.removeValue(forKey: track)
+            runSilent(["ambient", track, "off"])
+        } else {
+            activeAmbients[track] = 30
+            runSilent(["ambient", track, "on"])
+        }
     }
 
     func volumeBinding(for track: String) -> Binding<Double> {
@@ -220,6 +272,40 @@ final class VibeController: ObservableObject {
             get: { self.activeAmbients[track] ?? 30 },
             set: { self.activeAmbients[track] = $0 }
         )
+    }
+
+    func saveCurrentScene() {
+        let cleanName = newSceneName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !cleanName.isEmpty else { return }
+
+        let scenesUrl = baseDir.appendingPathComponent("scenes.json")
+        var scenes: [String: Any] = [:]
+        if let data = try? Data(contentsOf: scenesUrl),
+           let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            scenes = existing
+        }
+
+        var sceneObj: [String: Any] = [
+            "volume": Int(volume),
+            "ambients": activeAmbients.mapValues { Int($0) }
+        ]
+        if isPlaying {
+            let q = !lastQuery.isEmpty ? lastQuery : currentTitle
+            if !q.isEmpty && q != "Stopped" {
+                sceneObj["query"] = q
+            }
+        }
+
+        scenes[cleanName] = sceneObj
+
+        if let outData = try? JSONSerialization.data(withJSONObject: scenes, options: [.prettyPrinted, .sortedKeys]) {
+            try? outData.write(to: scenesUrl)
+        }
+
+        newSceneName = ""
+        showSaveScene = false
+        loadLocalFiles()
+        statusText = "🎬 Saved scene: \(cleanName)"
     }
 
     func syncAll() {
@@ -234,13 +320,13 @@ final class VibeController: ObservableObject {
             ambientTracks = files
                 .filter { validExts.contains($0.pathExtension.lowercased()) }
                 .map { $0.deletingPathExtension().lastPathComponent }
-                .sorted()
+                .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
         }
 
         let scenesUrl = baseDir.appendingPathComponent("scenes.json")
         if let data = try? Data(contentsOf: scenesUrl),
            let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            sceneNames = dict.keys.sorted()
+            sceneNames = dict.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
         }
 
         let favsUrl = baseDir.appendingPathComponent("favorites.json")
@@ -253,6 +339,7 @@ final class VibeController: ObservableObject {
     func playQuery() {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return }
+        lastQuery = q
         isLoading = true
         statusText = "🔍 Finding \"\(q)\"..."
         runAndSync([q])
@@ -281,6 +368,7 @@ final class VibeController: ObservableObject {
                 self.isPlaying = state.playing
                 self.volume = state.volume
                 self.activeAmbients = state.ambients
+                self.currentTitle = state.title
                 if state.title == "Stopped" {
                     self.statusText = "⏹ Stopped"
                 } else {

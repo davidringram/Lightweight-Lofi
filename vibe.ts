@@ -148,6 +148,13 @@ async function stopAllAmbients() {
       await sendIpc(["quit"], ambientSocket(name));
     } catch {}
   }
+  // Safety net: kill any orphaned ambient mpv processes and remove stale sockets
+  Bun.spawnSync(["pkill", "-f", `/tmp/${AMBIENT_PREFIX}`]);
+  for (const file of readdirSync("/tmp").filter((f) => f.startsWith(AMBIENT_PREFIX) && f.endsWith(".sock"))) {
+    try {
+      unlinkSync(join("/tmp", file));
+    } catch {}
+  }
 }
 
 // --- 2. Hybrid Music Resolver ---
@@ -438,11 +445,17 @@ async function printStatus(asJson = false) {
     return;
   }
 
-  if (!alive || title === "Stopped") {
-    console.log("⏹ Stopped");
+  const ambientNames = Object.keys(ambients);
+if (!alive || title === "Stopped") {
+  if (ambientNames.length > 0) {
+    console.log(`🌧 Ambient only: ${ambientNames.join(", ")}`);
   } else {
-    console.log(`${paused ? "⏸" : "▶"} ${title} (${volume}%)`);
+    console.log("⏹ Stopped");
   }
+} else {
+  const ambSuffix = ambientNames.length > 0 ? ` + ${ambientNames.join(", ")}` : "";
+  console.log(`${paused ? "⏸" : "▶"} ${title} (${volume}%)${ambSuffix}`);
+}
 }
 
 async function main() {
